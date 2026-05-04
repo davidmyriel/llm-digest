@@ -122,11 +122,11 @@ The lint pass produces a JSON report. Severity levels:
 
 | Severity | Examples | Effect |
 |---|---|---|
-| `critical` | Page has frontmatter `type:` that doesn't exist; required section missing; broken `[[wiki-links]]` to pages that no longer exist. | Triggers rollback. |
+| `critical` | Page has frontmatter `type:` that doesn't exist; required section missing; broken `[[wiki-links]]` to pages that no longer exist. | Run aborts before flush. |
 | `warning` | Orphan page (nothing links to it); stale page (>30 days unchanged but newer sources reference it); unresolved contradiction with no "Disputed" section. | Logged, run continues. |
 | `note` | Schema preference (e.g., very long page that should be split); naming convention slip. | Logged, run continues. |
 
-Critical issues mean the agent's output is not safe to keep. The runner restores the pre-ingest snapshot and notifies the user.
+Critical issues mean the agent's output is not safe to keep. The runner skips `flush()` and exits — every wiki/source/state write made during the run lives in agent-shell's in-memory cache, so the Tigris bucket is left in its prior state. The user is notified with the lint report. (See `AGENT_SHELL_FEATURES.md` Feature 1 for why this works without an explicit restore primitive.)
 
 ## Behaviors you must follow
 
