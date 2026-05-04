@@ -1,0 +1,19 @@
+# RSS / Atom feeds to ingest. One URL per line. Lines starting with # are ignored.
+# Copy this file to feeds.txt and customize for your interests.
+
+# Example: vector search / retrieval research
+http://export.arxiv.org/rss/cs.IR
+https://www.pinecone.io/blog/rss.xml
+https://weaviate.io/feed.xml
+https://qdrant.tech/blog/feed.xml
+https://blog.vespa.ai/index.xml
+https://hnrss.org/newest?q=vector+search
+
+# Example: ML research generally
+# http://export.arxiv.org/rss/cs.LG
+# http://export.arxiv.org/rss/cs.CL
+# https://blog.research.google/feeds/posts/default
+
+# Example: reading log (general)
+# https://news.ycombinator.com/rss
+# https://lobste.rs/rss

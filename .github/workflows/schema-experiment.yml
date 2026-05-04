@@ -1,0 +1,46 @@
+# STUB — Claude Code: fill in per PLAN.md Step 9.
+# Manual workflow: fork the production bucket, run ingestion against existing sources
+# with a different schema or model, produce a diff report, deliver via presigned URL.
+#
+# Only earns its place when the wiki is large enough that copying it would hurt
+# (see AGENT_SHELL_FEATURES.md, Feature 4). For small text-only wikis, just edit
+# CLAUDE.md and accept the risk.
+
+name: schema-experiment
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment_name:
+        description: "Name for the experimental fork (e.g., 'tighter-citations')"
+        required: true
+      claude_md_path:
+        description: "Path in the repo to the alternative CLAUDE.md to test"
+        required: false
+        default: "CLAUDE.md"
+      model_override:
+        description: "Optional model override (e.g., 'claude-opus-4-6')"
+        required: false
+
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - name: Run schema experiment
+        run: npm run start experiment -- --name "${{ inputs.experiment_name }}" --schema "${{ inputs.claude_md_path }}" --model "${{ inputs.model_override }}"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TIGRIS_STORAGE_ACCESS_KEY_ID: ${{ secrets.TIGRIS_STORAGE_ACCESS_KEY_ID }}
+          TIGRIS_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_STORAGE_SECRET_ACCESS_KEY }}
+          TIGRIS_STORAGE_BUCKET: ${{ secrets.TIGRIS_STORAGE_BUCKET }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}

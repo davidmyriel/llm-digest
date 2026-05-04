@@ -1,0 +1,14 @@
+# docs/
+
+User-facing documentation. The `01-quickstart.md` is the only one that's complete in this skeleton; the rest are stubs to be filled in by Claude Code following `../PLAN.md` Step 10.
+
+## Outline
+
+- [01-quickstart.md](./01-quickstart.md) — fork, configure, run. **Complete.**
+- 02-tigris-setup.md — creating a bucket, generating access keys, permissions, regions.
+- 03-github-secrets.md — every secret used by the workflows, what it's for, where to put it.
+- 04-customizing-schema.md — editing `CLAUDE.md` for your domain. Worked examples for vector search, ML research, and personal reading log.
+- 05-adding-feeds.md — finding RSS URLs for popular sources, using newsletter-to-RSS bridges, fallbacks for sites without feeds.
+- 06-snapshot-and-rollback.md — how the auto-rollback works, how to manually restore, how to prune snapshots.
+- 07-sharing-digests.md — presigned URL behavior, expiry, security caveats.
+- 08-schema-experiments.md — when (rarely) to use the experiment workflow vs. just editing the schema directly. Be honest in this doc.

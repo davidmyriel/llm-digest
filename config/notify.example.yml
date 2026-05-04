@@ -1,0 +1,33 @@
+# Where to deliver the daily digest URL.
+# Copy this file to notify.yml and configure your channels.
+# Each enabled channel needs the corresponding secret set in GitHub Actions.
+
+channels:
+  # Slack: set SLACK_WEBHOOK_URL secret in your repo
+  slack:
+    enabled: false
+    webhook_url_secret: SLACK_WEBHOOK_URL
+
+  # Discord: set DISCORD_WEBHOOK_URL secret
+  discord:
+    enabled: false
+    webhook_url_secret: DISCORD_WEBHOOK_URL
+
+  # Email via SMTP: set SMTP_HOST, SMTP_USER, SMTP_PASS secrets
+  email:
+    enabled: false
+    to: you@example.com
+    from: digest@example.com
+    smtp:
+      host_secret: SMTP_HOST
+      user_secret: SMTP_USER
+      pass_secret: SMTP_PASS
+
+  # Generic webhook: set WEBHOOK_URL secret. POSTs JSON {url, date, summary}.
+  webhook:
+    enabled: false
+    url_secret: WEBHOOK_URL
+
+# How long the presigned URL stays valid. Default 30 days.
+# Shorter is more secure; longer means you can read older digests from your inbox.
+presign_expiry_seconds: 2592000

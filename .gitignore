@@ -1,0 +1,34 @@
+# Node
+node_modules/
+dist/
+*.log
+.npm
+.pnpm-store/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# User-specific config (the .example files are committed; the real ones are not)
+config/feeds.txt
+config/notify.yml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Claude Code per-session permission grants (project-shared settings, if any, live in .claude/settings.json)
+.claude/settings.local.json
+
+# Local Tigris credentials cache
+.tigris/
+
+# Test artifacts
+coverage/
+*.tsbuildinfo
