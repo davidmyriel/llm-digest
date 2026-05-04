@@ -93,12 +93,12 @@ Reads `config/feeds.txt`, fetches each feed via `rss-parser`, returns a flat lis
 
 Wraps the Claude Code headless invocation. Provides `runSlashCommand(name, args)` that:
 
-1. Spawns Claude Code in `-p` mode with the wiki folder as cwd.
-2. Passes the slash command and arguments.
+1. Spawns Claude Code in `-p` mode with `cwd` set to `args.cwd` (the local working directory Step 7 sets up at `./working/` — Claude Code runs as a child process and reads/writes the OS filesystem, not the bucket directly; see `scripts/experiments/step6-fs-isolation.ts`).
+2. Passes the slash command and any remaining arguments.
 3. Streams stdout/stderr; collects them.
 4. Returns `{ exitCode, stdout, stderr }`.
 
-The function is what `daily-ingest.yml` will call. Time-budget per slash command is configurable; default 10 minutes.
+The function is what `daily-ingest.yml` will call (via Step 7's `ingest.ts`). Time-budget per slash command is configurable; default 10 minutes.
 
 **Acceptance:** in dry-run mode (no real API key), the function returns a stubbed success.
 
