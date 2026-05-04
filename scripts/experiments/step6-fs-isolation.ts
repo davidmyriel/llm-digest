@@ -1,18 +1,21 @@
 /**
- * Step 6 pre-implementation experiment.
+ * Step 6 pre-implementation experiment — HISTORICAL RECORD.
  *
- * Question: do writes from a child process (which is what Claude Code in
- * `-p` mode is) flow through agent-shell's in-memory write-back cache?
+ * This experiment confirmed that agent-shell's MountableFs is fully
+ * isolated from the OS filesystem, which meant Claude Code (a child
+ * process writing to the OS FS) could not have its writes flow through
+ * agent-shell's flush(). The skip-flush rollback architecture
+ * committed at 779bb0d depended on that flow and therefore did not
+ * work as written. The architecture was replaced with staging-then-
+ * promote on the Tigris S3 SDK directly — see TIGRIS_FEATURES.md.
  *
- * Why it matters: the skip-flush rollback model in PLAN.md Step 7 only
- * works if all writes during a run live in agent-shell's cache. If
- * Claude Code's writes go to the OS filesystem instead (because
- * agent-shell's `MountableFs` is a JS-level virtual FS, not a FUSE
- * mount), the architecture committed in 779bb0d breaks.
+ * As of this commit, @tigrisdata/agent-shell is no longer a dependency.
+ * To re-run this script you'd need to temporarily reinstall it
+ * (`npm install @tigrisdata/agent-shell@0.6.1`) and remove the
+ * `scripts/experiments` exclude from tsconfig.json. Kept here because
+ * deleting the primary evidence for an architectural change felt wrong.
  *
- * Run via: `npx tsx scripts/experiments/step6-fs-isolation.ts`
- *
- * NB: requires fake Tigris creds; never calls flush(), so no network.
+ * Original behavior: requires fake Tigris creds; never calls flush().
  */
 import { TigrisShell } from "@tigrisdata/agent-shell";
 import { writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";

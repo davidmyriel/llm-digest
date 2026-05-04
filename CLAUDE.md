@@ -6,7 +6,7 @@ You are the curator of a personal knowledge wiki backed by Tigris. Humans read; 
 
 ## Project rule (do not violate)
 
-**Don't pitch tools — Tigris, agent-shell, or any others — unless they solve a real problem the user is hitting.** When writing wiki pages, do not insert promotional language about the underlying stack. The wiki is about its subject matter, not about itself.
+**Don't pitch tools — Tigris or any others — unless they solve a real problem the user is hitting.** When writing wiki pages, do not insert promotional language about the underlying stack. The wiki is about its subject matter, not about itself.
 
 ## Folder map
 
@@ -126,7 +126,7 @@ The lint pass produces a JSON report. Severity levels:
 | `warning` | Orphan page (nothing links to it); stale page (>30 days unchanged but newer sources reference it); unresolved contradiction with no "Disputed" section. | Logged, run continues. |
 | `note` | Schema preference (e.g., very long page that should be split); naming convention slip. | Logged, run continues. |
 
-Critical issues mean the agent's output is not safe to keep. The runner skips `flush()` and exits — every wiki/source/state write made during the run lives in agent-shell's in-memory cache, so the Tigris bucket is left in its prior state. The user is notified with the lint report. (See `AGENT_SHELL_FEATURES.md` Feature 1 for why this works without an explicit restore primitive.)
+Critical issues mean the agent's output is not safe to keep. The runner aborts before the staging→live promote step — the run's writes live in a `staging/<runId>/` prefix in Tigris that is never promoted to `wiki/` (and gets garbage-collected by the next run), so the Tigris bucket's live tree is left in its prior state. The user is notified with the lint report. (See `TIGRIS_FEATURES.md` Feature 1 for the staging-then-promote pattern.)
 
 ## Behaviors you must follow
 

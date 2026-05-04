@@ -18,27 +18,32 @@
 ┌────────────────────────────────────────────────────────────────────┐
 │  GitHub Actions runner                                              │
 │  ─────────────────────────────────────────────────────────────────  │
-│  1. snapshot bucket (rollback point)                                │
-│  2. agent-shell mounts bucket                                       │
+│  1. gcStagingPrefixes (clean orphans from prior failed runs)        │
+│  2. snapshot bucket (daily history)                                 │
 │  3. fetch new feed items, dedupe vs. state.json                     │
-│  4. headless Claude Code: /ingest-batch                             │
-│  5. /lint-wiki                                                      │
-│  6. if lint fails badly → skip flush, exit 1, notify                │
-│  7. /compile-digest → wiki/digest/YYYY-MM-DD.md                     │
-│  8. flush()                                                         │
-│  9. presign digest URL → POST to notify.yml destinations            │
+│  4. download wiki/ + sources/ → ./working/ (local OS dir)           │
+│  5. headless Claude Code: /ingest-batch (cwd=./working)             │
+│  6. /lint-wiki (cwd=./working) → JSON report                        │
+│  7. if lint fails badly → exit 1, ./working dropped, live untouched │
+│  8. /compile-digest → ./working/wiki/digest/YYYY-MM-DD.md           │
+│  9. stage every changed file → bucket staging/<runId>/              │
+│ 10. server-side promote staging/<runId>/* → live wiki/ + sources/   │
+│ 11. update state.json; presign digest URL → POST to Slack           │
 └──────────────────────────────────┬─────────────────────────────────┘
-                                   │ flush()
+                                   │ Tigris S3 SDK (put / list /
+                                   │ updateObject for promote / etc.)
                                    ▼
 ┌────────────────────────────────────────────────────────────────────┐
 │  Tigris bucket: llm-digest                                          │
 │  ─────────────────────────────────────────────────────────────────  │
 │  ├── sources/                 (immutable raw fetched content)       │
-│  ├── wiki/                    (LLM-maintained pages)                │
+│  ├── wiki/                    (LLM-maintained pages — live)         │
 │  │   ├── concepts/                                                  │
 │  │   ├── people/                                                    │
 │  │   ├── papers/                                                    │
 │  │   └── digest/              (one file per ingest run)             │
+│  ├── staging/<runId>/         (per-run scratch; promoted on success,│
+│  │                             garbage-collected on failure)        │
 │  ├── inbox/                   (ad-hoc captures awaiting processing) │
 │  ├── queue.txt                (URLs added between scheduled runs)   │
 │  └── state.json               (which URLs have been ingested)       │
@@ -61,16 +66,18 @@ There are three flows to understand. The system does the same thing every night;
 
 Triggered by `daily-ingest.yml` on a cron. Every step happens inside the GitHub Actions runner.
 
-1. **Snapshot.** Before touching anything, snapshot the bucket. Named `pre-ingest-<timestamp>`. This is the rollback point.
-2. **Mount.** `TigrisShell` mounts the bucket. From here on the agent sees a normal filesystem.
+1. **GC.** `gcStagingPrefixes` deletes any `staging/<runId>/` prefix in the bucket whose objects are older than 24h (S3 `LastModified` based). Cleans up orphans from prior failed runs.
+2. **Snapshot.** Take a daily snapshot, named `pre-promote-<runId>`. This is the historical-recovery anchor (Feature 2 in `TIGRIS_FEATURES.md`); it's not the same-run rollback mechanism.
 3. **Discover URLs.** Read `state.json` and `config/feeds.txt`. For each feed, fetch the RSS, dedupe against state. Append any URLs from `queue.txt` (then truncate the queue). Result: a list of new URLs to ingest tonight.
-4. **Ingest.** Headless Claude Code runs the `/ingest-batch` slash command, passing the URL list. The agent fetches each article, drops cleaned markdown into `sources/`, and updates `wiki/` pages: creating new entity/concept pages, extending existing ones, surfacing contradictions.
-5. **Lint.** `/lint-wiki` runs as a verification step. Returns a JSON report: broken links, orphan pages, schema violations, contradictions left unresolved.
-6. **Decision.** If the lint report has any "critical" issues (defined in `CLAUDE.md`), the runner **skips `flush()`** and exits with an error. Because every write since the shell opened lives in agent-shell's in-memory cache, the Tigris bucket is unchanged — no explicit rollback primitive runs. The user gets notified that the run aborted before persisting. If lint is clean or only has warnings, proceed. (The pre-ingest snapshot still exists server-side and is retained as part of the daily snapshot history; see `AGENT_SHELL_FEATURES.md` Feature 3.)
-7. **Compile digest.** `/compile-digest` produces `wiki/digest/YYYY-MM-DD.md` — a single page with: number of sources ingested, list of pages updated, contradictions surfaced, recommended reads, open questions.
-8. **Update state.** Append ingested URLs to `state.json`.
-9. **Flush.** Atomically commit all changes to the bucket.
-10. **Deliver.** `presign` the digest file with a configurable expiry (default 30 days). POST the URL to each destination in `notify.yml` (Slack webhook, Discord, email via SMTP, etc.).
+4. **Set up working dir.** Download `wiki/` and `sources/` from the bucket into a local OS directory (`./working/`). Required because Claude Code in `-p` mode is a child process that reads/writes the OS filesystem; the SDK runs in our process, separately. (See `scripts/experiments/step6-fs-isolation.ts` for the verification of this constraint.)
+5. **Ingest.** Headless Claude Code runs the `/ingest-batch` slash command in `cwd=./working`, passing the URL list. The agent fetches each article, drops cleaned markdown into `./working/sources/`, and updates `./working/wiki/` pages: creating new entity/concept pages, extending existing ones, surfacing contradictions.
+6. **Lint.** `/lint-wiki` runs in `cwd=./working` as a verification step. Returns a JSON report: broken links, orphan pages, schema violations, contradictions left unresolved.
+7. **Decision.** If the lint report has any "critical" issues (defined in `CLAUDE.md`), the runner exits with an error — `./working/` is dropped, the staging prefix (if any partial writes were staged) is left as garbage for the next run's GC, and the live tree (`wiki/`, `sources/`) is unchanged. The user gets notified the run aborted. If lint is clean or only has warnings, proceed. (The `pre-promote-<runId>` snapshot still exists server-side as part of the daily history.)
+8. **Compile digest.** `/compile-digest` produces `./working/wiki/digest/YYYY-MM-DD.md` — a single page with: number of sources ingested, list of pages updated, contradictions surfaced, recommended reads, open questions.
+9. **Stage.** For every file in `./working/` that's new or modified vs what we downloaded, `put` it into `staging/<runId>/<relative path>`.
+10. **Promote.** Server-side rename every staged object into its live location via `updateObject(stagedPath, { key: livePath })`. This is the atomic-ish commit point — at every moment before this step the live tree was untouched; once it completes, the live tree reflects the run.
+11. **Update state.** Append ingested URLs to `state.json` and write directly (state.json bypasses staging — it's metadata, not user-visible content).
+12. **Deliver.** `getPresignedUrl` for the digest file with a configurable expiry (default 30 days). POST the URL to the Slack webhook in `notify.yml`. (v1 ships Slack-only; the schema is multi-channel for v2.)
 
 ### 2. Ad-hoc capture
 
@@ -128,5 +135,5 @@ A short list, kept here so future contributors don't drift in:
 
 - **No vector search.** Retrieval happens via index + cross-references, not embeddings. If you find yourself wanting embeddings, you have probably outgrown the wiki pattern; revisit the architecture.
 - **No web UI.** The digest is a markdown file accessible via presigned URL, viewed in a browser as raw markdown or via your platform's preview.
-- **No multi-user write coordination.** v1 assumes one human writer. Multi-user shared-sources pattern is v2 and is described in `AGENT_SHELL_FEATURES.md` Feature 6.
+- **No multi-user write coordination.** v1 assumes one human writer. Multi-user shared-sources is v2 work — at minimum it requires a second `staging/` namespace per writer and conflict resolution at promote time.
 - **No real-time anything.** Ingest is daily. Capture is up to a 24-hour delay unless the user runs the workflow manually.

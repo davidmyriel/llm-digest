@@ -12,4 +12,4 @@ User-facing documentation. The `01-quickstart.md` is the only one that's complet
 - 06-snapshot-and-rollback.md — same-run rollback (skip-flush via atomic write-back cache), manual recovery from a daily snapshot via `fork --snapshot <version>`, how to prune the snapshot history.
 - 07-sharing-digests.md — presigned URL behavior, expiry, security caveats.
 
-(`08-schema-experiments.md` is deferred to v2 along with the `schema-experiment.yml` workflow; see `AGENT_SHELL_FEATURES.md` Feature 4.)
+(`08-schema-experiments.md` is deferred to v2 along with the `schema-experiment.yml` workflow; see `TIGRIS_FEATURES.md` Feature 3.)

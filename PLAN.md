@@ -1,10 +1,10 @@
 # Implementation Plan for Claude Code
 
-This is a sequenced plan for Claude Code to follow when building `llm-digest`. Read all of it before you start. Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`AGENT_SHELL_FEATURES.md`](./AGENT_SHELL_FEATURES.md) first; both inform decisions you'll make below.
+This is a sequenced plan for Claude Code to follow when building `llm-digest`. Read all of it before you start. Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md) first; both inform decisions you'll make below.
 
 ## Project rule (do not violate)
 
-> Don't pitch tools — including Tigris, agent-shell, or anything else — unless they solve a real problem. If a feature is just convenient, document it as convenient. If it's load-bearing, document it as load-bearing.
+> Don't pitch tools — including Tigris or any others — unless they solve a real problem. If a feature is just convenient, document it as convenient. If it's load-bearing, document it as load-bearing.
 
 When in doubt, the simplest version that works is the right version. Don't add features the user didn't ask for.
 
@@ -14,7 +14,7 @@ The build is done when:
 
 1. A user with a Tigris account, an Anthropic API key, and a GitHub repo can fork this repo, set five secrets, edit `config/feeds.txt`, and the daily ingest runs successfully on schedule.
 2. They receive a digest URL in their configured notification channel within 24 hours of setup.
-3. A failed ingest (introduce a deliberate schema violation) aborts before `flush()` runs, leaves the Tigris bucket unchanged, and the user is notified.
+3. A failed ingest (introduce a deliberate schema violation) aborts before the staging→live promote runs, leaves the Tigris bucket's live tree unchanged, and the user is notified.
 4. `docs/01-quickstart.md` reads end-to-end without gaps and produces a working system in under 30 minutes.
 
 ## Sequenced steps
@@ -23,17 +23,17 @@ Work in this order. Each step has acceptance criteria. Do not move on until they
 
 ### Step 1 — Read and understand
 
-- Read `README.md`, `ARCHITECTURE.md`, `AGENT_SHELL_FEATURES.md`, and `CLAUDE.md`.
-- Skim the agent-shell docs at https://www.npmjs.com/package/@tigrisdata/agent-shell so you know the API surface (`exec`, `mount`, `flush`, the bundled commands `presign`, `snapshot`, `fork`).
+- Read `README.md`, `ARCHITECTURE.md`, `TIGRIS_FEATURES.md`, and `CLAUDE.md`.
+- Skim the `@tigrisdata/storage` docs at https://www.npmjs.com/package/@tigrisdata/storage so you know the surface (`put`, `get`, `list`, `remove`, `updateObject` for server-side rename, `createBucketSnapshot`, `createBucket` with `sourceBucketName` for fork, `getPresignedUrl`).
 - Skim the Anthropic SDK docs and the Claude Code headless mode flag (`-p`) so you know how to invoke an agent non-interactively from a script.
 
-**Acceptance:** you can answer, in two sentences, why agent-shell is in this stack and which feature is load-bearing vs. ergonomic.
+**Acceptance:** you can answer, in two sentences, what makes Tigris (over generic S3) earn its place for this project and which feature in `TIGRIS_FEATURES.md` is load-bearing.
 
 ### Step 2 — Initialize the Node project
 
 Add a `package.json` at the root. Use TypeScript with **ESM** (`"type": "module"`) targeting Node 20 LTS. Dependencies to start:
 
-- `@tigrisdata/agent-shell` (the shell layer; pin a known-good version)
+- `@tigrisdata/storage` (the Tigris S3 SDK; module-level functions configured via `TigrisStorageConfig` or env)
 - `@anthropic-ai/claude-code` — chosen over `@anthropic-ai/sdk` because Step 6 spawns Claude Code in `-p` (headless) mode so the same `.claude/commands/*.md` slash commands run identically locally and in CI. The raw SDK can't satisfy that parity requirement on its own.
 - `rss-parser` for feed parsing
 - Built-in `fetch` (Node 20+; no `node-fetch` needed)
@@ -44,36 +44,44 @@ Add a `package.json` at the root. Use TypeScript with **ESM** (`"type": "module"
 
 **Acceptance:** `npm install` succeeds.
 
-### Step 3 — `scripts/lib/shell.ts`
+### Step 3 — `scripts/lib/storage.ts`
 
-A thin wrapper around `TigrisShell` so the rest of the code doesn't reach into agent-shell directly. Provides:
+A thin wrapper over `@tigrisdata/storage` that owns the staging-then-promote pattern (see `TIGRIS_FEATURES.md` Feature 1) and exposes the Tigris primitives we use. Provides:
 
-- `withShell(fn)` — opens a shell, runs `fn(shell)`, calls `flush()` on success, never on failure.
-- `snapshot(name)` — wraps `shell.exec("snapshot ...")` and parses the returned `snapshotVersion`.
-- `presign(path, expiresSec)`.
-- `fork(srcBucket, dstBucket, opts?)` — `opts.snapshotVersion` supports forking from a specific snapshot for manual recovery.
-- A consistent error type so calling code can distinguish "agent failed" from "storage failed."
+- `withStagingPromote(fn, opts?)` — generates a `runId`, gives `fn` a `stage(path, body)` writer that puts to `staging/<runId>/<path>`. On `fn` returning successfully, server-side renames every staged object into its live location (`<path>` under `wiki/`/`sources/` etc.) via `updateObject(path, { key })`. On `fn` throwing, does nothing — the staging prefix is left as garbage for the next run's `gcStagingPrefixes` to clean up. The throw-skips-promote behavior IS the same-run rollback mechanism; ingest.ts (Step 7) throws on critical lint failure.
+- `snapshot(bucketName, name, opts?)` — wraps `createBucketSnapshot`, returns the `snapshotVersion`.
+- `fork(srcBucket, dstBucket, opts?)` — wraps `createBucket(dstBucket, { sourceBucketName: srcBucket, sourceBucketSnapshot: opts.snapshotVersion? })`. Used by the manual recovery path in `docs/06-snapshot-and-rollback.md`.
+- `presign(path, expiresSec, opts?)` — wraps `getPresignedUrl`, returns the URL string.
+- `gcStagingPrefixes(opts?)` — `list()` under `staging/`, filter by S3 `LastModified < now - olderThanSec` (default 86400 = 24h), batch-delete. Returns `{ deleted: string[] }`. The cron's first action; cleans up orphans from prior failed runs. Uses `LastModified` (not parsed `runId` timestamps) so it stays ignorant of the `runId` format.
+- `AgentError` and `StorageError` — the consistent error types calling code uses to distinguish "Claude Code failed" from "Tigris failed."
 
-Note: there is no `restore` helper. agent-shell v0.6.1 exposes no in-place restore primitive, and atomic flush already provides same-run rollback (skip `flush()` and the bucket is unchanged). Manual recovery from a daily snapshot uses `fork --snapshot <version>` and is documented in `docs/06-snapshot-and-rollback.md`.
+All functions accept an optional `config?: TigrisStorageConfig` for tests; in production, the SDK reads creds from env (`TIGRIS_STORAGE_ACCESS_KEY_ID`, `TIGRIS_STORAGE_SECRET_ACCESS_KEY`, `TIGRIS_STORAGE_BUCKET`).
 
-**Acceptance:** unit tests for each helper, mocked against a fake shell. Real integration is tested in Step 9.
+There is no `restore` helper. The same-run rollback mechanism is "throw out of `withStagingPromote` → never promote → live tree unchanged." Manual recovery from a daily snapshot uses `fork(srcBucket, recoveredName, { snapshotVersion })` and is documented in `docs/06-snapshot-and-rollback.md`.
+
+**Acceptance:** unit tests for each helper, mocked against a fake SDK module (vitest's `vi.mock`). Real integration is tested in Step 9.
 
 ### Step 4 — `scripts/lib/state.ts`
 
-Reads and writes `state.json` in the bucket. Schema (validated with `zod`):
+Reads and writes `state.json` in the bucket via `@tigrisdata/storage` (`get` + `put` directly to the live `state.json` key — `state.json` is metadata, not user-visible content, so it bypasses staging and is written directly). Schema (validated with `zod`):
 
 ```ts
 {
-  ingestedUrls: string[],            // already-seen URLs (truncate to last N to keep size bounded)
+  ingestedUrls: string[],            // already-seen URLs (truncate to last MAX_INGESTED_URLS = 10,000)
   lastRunAt: string,                 // ISO timestamp
   lastRunStatus: "ok" | "rolled_back" | "failed",
-  snapshots: { name: string, createdAt: string }[],   // last 30 days
+  snapshots: { name: string, createdAt: string }[],   // daily history; pruned by snapshot-rotate
 }
 ```
 
-Provides `read(shell)`, `write(shell, state)`, and `dedupe(state, candidateUrls) -> newUrls`.
+Provides:
+- `read(opts?)` — fetches `state.json` via `get(STATE_PATH, "string", { config })`. Returns `INITIAL_STATE` when absent (first run); throws `StorageError` on unreadable / malformed-JSON / schema-violation rather than silently falling back.
+- `write(state, opts?)` — schema-validates, then puts via `put(STATE_PATH, JSON.stringify(state, null, 2), { config })`. Direct write — `state.json` is not staged.
+- `dedupe(state, candidateUrls) -> newUrls` — pure function, unchanged from the prior implementation.
 
-**Acceptance:** unit tests with fixture state files; round-trip read/write works.
+State writes happen AFTER `withStagingPromote` succeeds in Step 7 — if the promote step fails, state isn't updated, so `state.lastRunStatus` on the bucket only ever reads "ok" (failed/aborted runs leave state untouched, just like the live tree).
+
+**Acceptance:** unit tests with mocked SDK module; round-trip read/write works.
 
 ### Step 5 — `scripts/lib/feeds.ts`
 
@@ -99,28 +107,31 @@ The function is what `daily-ingest.yml` will call. Time-budget per slash command
 This is the script GitHub Actions runs. End-to-end:
 
 1. Load `config/notify.yml`.
-2. `withShell` open.
-3. `snapshot("pre-ingest-<ts>")` — record the snapshot in `state.snapshots`.
-4. Read `feeds.ts` + `queue.txt` from bucket → `candidateUrls`.
-5. Read `state.json` → `dedupe(candidateUrls)` → `newUrls`.
+2. `gcStagingPrefixes()` — clean up orphans from any prior failed runs (LastModified > 24h).
+3. `snapshot(BUCKET, "pre-promote-<runId>")` — daily history (Feature 2 in `TIGRIS_FEATURES.md`).
+4. Build `candidateUrls`: `feeds.fetchAll("config/feeds.txt")` (local repo file) + read `staging-or-live` `queue.txt` from the bucket via `get("queue.txt", "string")`. Concat.
+5. Read `state.json` via `state.read()` → `state.dedupe(candidateUrls)` → `newUrls`.
 6. If `newUrls` is empty, log and exit 0 cleanly (no-op day).
-7. Run `agent.runSlashCommand("ingest-batch", { urls: newUrls })`.
-8. Run `agent.runSlashCommand("lint-wiki")` → parse JSON report.
-9. If report has any `critical` issues:
-   - **Skip `flush()`.** Every wiki/source/state write since `withShell` opened lives in agent-shell's in-memory write-back cache. Skipping flush means the Tigris bucket is unchanged — no restore primitive needed.
-   - Log the lint report to stdout (captured by GitHub Actions).
-   - Notify user: include the lint report and the run URL.
-   - Exit 1.
+7. Set up the local working directory: `./working/`. Download `wiki/` and `sources/` from the bucket (via `list("wiki/")` + `get(path, "stream")` per object) into `./working/wiki/` and `./working/sources/`. This is the OS filesystem path Claude Code will read and write — required because `@anthropic-ai/claude-code` runs as a child process and cannot share the SDK's in-process state. (See `scripts/experiments/step6-fs-isolation.ts` for the verification of this constraint.)
+8. Inside `withStagingPromote(async ({ stage }) => { ... })`:
+   - Run `agent.runSlashCommand("ingest-batch", { urls: newUrls, cwd: "./working" })`.
+   - Run `agent.runSlashCommand("lint-wiki", { cwd: "./working" })` → parse JSON report.
+   - If report has any `critical` issues:
+     - Log the lint report to stdout (captured by GitHub Actions).
+     - Notify user: include the lint report and the run URL.
+     - **Throw `RunAbortedError`.** `withStagingPromote` catches the throw and skips the promote step — the staging prefix is orphaned, the live tree (`wiki/`, `sources/`) is unchanged. Next run's `gcStagingPrefixes` cleans up the staging prefix.
+     - Exit 1.
+   - Run `agent.runSlashCommand("compile-digest", { cwd: "./working" })` → produces `./working/wiki/digest/YYYY-MM-DD.md`.
+   - Walk `./working/`: for every file that's new or modified vs what we downloaded in step 7, call `stage(<relative path>, <body>)`. The `stage` writer puts to `staging/<runId>/<relative path>`.
+9. After `withStagingPromote` resolves successfully (the server-side promote has run; live tree now reflects this run's writes):
+   - Update `state.ingestedUrls` (append `newUrls`, truncate to `MAX_INGESTED_URLS`), `state.lastRunAt`, `state.snapshots`. Write via `state.write()`.
+   - `presign("wiki/digest/YYYY-MM-DD.md", 30 * 86400)` → `digestUrl`.
+   - POST `digestUrl` to the Slack webhook in `notify.yml`. (v1 ships Slack-only; the `notify.yml` schema is multi-channel for v2 but `share.ts` only implements the Slack path. Other channels in the schema are read but not delivered to in v1.)
+10. Exit 0.
 
-   Consequence: `state.json` is never updated for an aborted run. `state.lastRunStatus` on the bucket only ever reads "ok" — failed/aborted runs are visible in GitHub Actions logs and notifications, not in state. (Step 4's schema retains the field for future use; consider simplifying once Step 11 verification confirms this assumption holds.)
-10. Run `agent.runSlashCommand("compile-digest")` → produces `wiki/digest/YYYY-MM-DD.md`.
-11. Append `newUrls` to `state.ingestedUrls`. Truncate to last 10,000. Write state.
-12. `flush()`.
-13. `presign("wiki/digest/YYYY-MM-DD.md", 30 * 86400)` → `digestUrl`.
-14. POST `digestUrl` to the Slack webhook in `notify.yml`. (v1 ships Slack-only; the `notify.yml` schema is multi-channel for v2 but `share.ts` only implements the Slack path. Other channels in the schema are read but not delivered to in v1.)
-15. Exit 0.
+Consequence of step 8's throw-aborts-promote: a failed/aborted run leaves no trace in the live tree and no state update. `state.lastRunStatus` only ever persists as "ok" — failed runs are visible in GitHub Actions logs and notifications, not in state. (Step 4's schema retains the field for future use; consider simplifying once Step 11 verification confirms this assumption holds.)
 
-**Acceptance:** end-to-end run against a test bucket with one fixture feed produces a digest URL and updates state correctly. Failure path: deliberately injecting a critical lint issue causes the run to abort (no `flush()`, bucket unchanged) and notify.
+**Acceptance:** end-to-end run against a test bucket with one fixture feed produces a digest URL and updates state correctly. Failure path: deliberately injecting a critical lint issue causes the run to abort (no promote, live tree unchanged, staging prefix orphaned) and notify.
 
 ### Step 8 — Slash commands (`.claude/commands/*.md`)
 
@@ -150,7 +161,7 @@ Two workflows in `.github/workflows/`. There is no build step; the workflow runs
 
 **`weekly-digest.yml`** — schedule: `cron: '0 8 * * 1'` (Monday 08:00 UTC). Runs `npm run start weekly-digest`, which compiles a roll-up of the last 7 daily digests and posts a single weekly URL via Slack.
 
-`schema-experiment.yml` is **deferred to v2.** Per `AGENT_SHELL_FEATURES.md` Feature 4 it only earns its place once the wiki is large enough that copying hurts; that's not v1.
+`schema-experiment.yml` is **deferred to v2.** Per `TIGRIS_FEATURES.md` Feature 3 it only earns its place once the wiki is large enough that copying hurts; that's not v1.
 
 **Acceptance:** both workflows can be triggered manually; the daily one passes against a test bucket without errors.
 
@@ -193,10 +204,10 @@ These are explicitly out of scope for v1. If a user asks for them, point them at
 
 ## Honesty checks while building
 
-When you're tempted to add agent-shell-specific code, ask:
+When you're tempted to add a Tigris-specific code path, ask:
 
-- Could `aws s3 sync` do this? If yes, document why agent-shell is still preferred (or fall back to sync).
+- Could plain `put`/`get` against any S3-compatible store do this? If yes, prefer the S3-compatible path (we keep portability cheap).
 - Is this protecting against a real failure mode that has happened or is likely to happen? If no, skip it.
 - Will the user notice if this feature is missing? If no, skip it.
 
-When in doubt, the README and `AGENT_SHELL_FEATURES.md` are the source of truth for what's load-bearing. Keep them honest as you go.
+When in doubt, the README and `TIGRIS_FEATURES.md` are the source of truth for what's load-bearing. Keep them honest as you go.
