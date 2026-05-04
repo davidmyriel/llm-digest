@@ -31,18 +31,18 @@ Work in this order. Each step has acceptance criteria. Do not move on until they
 
 ### Step 2 — Initialize the Node project
 
-Add a `package.json` at the root. Use TypeScript. Dependencies to start:
+Add a `package.json` at the root. Use TypeScript with **ESM** (`"type": "module"`) targeting Node 20 LTS. Dependencies to start:
 
-- `@tigrisdata/agent-shell` (the shell layer)
-- `@anthropic-ai/sdk` or `@anthropic-ai/claude-code` (whichever ergonomically supports headless invocation; pick one and document why)
+- `@tigrisdata/agent-shell` (the shell layer; pin a known-good version)
+- `@anthropic-ai/claude-code` — chosen over `@anthropic-ai/sdk` because Step 6 spawns Claude Code in `-p` (headless) mode so the same `.claude/commands/*.md` slash commands run identically locally and in CI. The raw SDK can't satisfy that parity requirement on its own.
 - `rss-parser` for feed parsing
-- `node-fetch` (or use built-in `fetch`)
+- Built-in `fetch` (Node 20+; no `node-fetch` needed)
 - `zod` for schema validation of `state.json`, `notify.yml`, etc.
-- Dev: `tsx`, `@types/node`, `vitest`
+- Dev: `tsx` (run TS directly, no build step), `@types/node`, `vitest`
 
-Use `tsup` or plain `tsc` to build. Provide an `npm run build` and an `npm run start <command>`.
+**No build step.** These are CI scripts, not a published package. `npm run start <command>` is routed through `tsx` (e.g., `tsx scripts/cli.ts <command>`). This avoids the `dist/` shuffle without losing type-checking — `vitest` and `tsc --noEmit` cover correctness.
 
-**Acceptance:** `npm install && npm run build` succeeds.
+**Acceptance:** `npm install` succeeds.
 
 ### Step 3 — `scripts/lib/shell.ts`
 
@@ -117,10 +117,10 @@ This is the script GitHub Actions runs. End-to-end:
 11. Append `newUrls` to `state.ingestedUrls`. Truncate to last 10,000. Write state.
 12. `flush()`.
 13. `presign("wiki/digest/YYYY-MM-DD.md", 30 * 86400)` → `digestUrl`.
-14. POST `digestUrl` to each destination in `notify.yml`.
+14. POST `digestUrl` to the Slack webhook in `notify.yml`. (v1 ships Slack-only; the `notify.yml` schema is multi-channel for v2 but `share.ts` only implements the Slack path. Other channels in the schema are read but not delivered to in v1.)
 15. Exit 0.
 
-**Acceptance:** end-to-end run against a test bucket with one fixture feed produces a digest URL and updates state correctly. Failure path: deliberately injecting a critical lint issue triggers rollback.
+**Acceptance:** end-to-end run against a test bucket with one fixture feed produces a digest URL and updates state correctly. Failure path: deliberately injecting a critical lint issue causes the run to abort (no `flush()`, bucket unchanged) and notify.
 
 ### Step 8 — Slash commands (`.claude/commands/*.md`)
 
@@ -144,15 +144,15 @@ Fill in the bodies of each command file. They should be self-contained — Claud
 
 ### Step 9 — Workflows
 
-Three workflows, all in `.github/workflows/`:
+Two workflows in `.github/workflows/`. There is no build step; the workflow runs `npm ci && npm run start <command>` (which is `tsx`-routed).
 
-**`daily-ingest.yml`** — schedule: `cron: '0 7 * * *'` (07:00 UTC daily) plus `workflow_dispatch` for manual trigger. Steps: checkout, set up Node, install deps, run `npm run start ingest`. Secrets used: `ANTHROPIC_API_KEY`, `TIGRIS_STORAGE_ACCESS_KEY_ID`, `TIGRIS_STORAGE_SECRET_ACCESS_KEY`, `TIGRIS_STORAGE_BUCKET`, plus any notification secrets (`SLACK_WEBHOOK_URL`, etc.).
+**`daily-ingest.yml`** — schedule: `cron: '0 7 * * *'` (07:00 UTC daily) plus `workflow_dispatch` for manual trigger. Steps: checkout, set up Node 20, `npm ci`, run `npm run start ingest`. Secrets used: `ANTHROPIC_API_KEY`, `TIGRIS_STORAGE_ACCESS_KEY_ID`, `TIGRIS_STORAGE_SECRET_ACCESS_KEY`, `TIGRIS_STORAGE_BUCKET`, `SLACK_WEBHOOK_URL` (v1 ships Slack-only).
 
-**`weekly-digest.yml`** — schedule: `cron: '0 8 * * 1'` (Monday 08:00 UTC). Runs `npm run start weekly-digest`, which compiles a roll-up of the last 7 daily digests and posts a single weekly URL.
+**`weekly-digest.yml`** — schedule: `cron: '0 8 * * 1'` (Monday 08:00 UTC). Runs `npm run start weekly-digest`, which compiles a roll-up of the last 7 daily digests and posts a single weekly URL via Slack.
 
-**`schema-experiment.yml`** — `workflow_dispatch` only. Inputs: `experimentName`, optional `claudeMdPath` (path within the repo to an alternative schema). Forks the bucket to `llm-digest-experiment-<name>`, runs ingest against existing sources with the alternative schema, produces a diff report against production, posts URL to notify channels.
+`schema-experiment.yml` is **deferred to v2.** Per `AGENT_SHELL_FEATURES.md` Feature 4 it only earns its place once the wiki is large enough that copying hurts; that's not v1.
 
-**Acceptance:** each workflow can be triggered manually; the daily one passes against a test bucket without errors.
+**Acceptance:** both workflows can be triggered manually; the daily one passes against a test bucket without errors.
 
 ### Step 10 — Documentation
 
@@ -165,7 +165,8 @@ Fill in `docs/`:
 - **`05-adding-feeds.md`** — finding RSS URLs, what to do when a site doesn't offer one (don't recommend scraping; recommend Kill the Newsletter or similar).
 - **`06-snapshot-and-rollback.md`** — how same-run rollback works (skip-flush, no primitive needed), manual recovery from a daily snapshot via `fork --snapshot <version>`, how to prune the snapshot history.
 - **`07-sharing-digests.md`** — how presigned URLs work, expiry behavior, security caveats (anyone with the URL can read the file until expiry).
-- **`08-schema-experiments.md`** — when to use the experiment workflow vs. just editing `CLAUDE.md` and accepting the risk. Be honest: most people never need this.
+
+(`08-schema-experiments.md` is deferred to v2 along with the `schema-experiment.yml` workflow.)
 
 **Acceptance:** a reader who follows `01-quickstart.md` end-to-end has a working system. Each doc cross-links to the others where relevant.
 
@@ -174,11 +175,10 @@ Fill in `docs/`:
 Before declaring done:
 
 - Run the full daily-ingest workflow against a test bucket. Check that the digest is delivered, state is updated, no orphan files in the bucket.
-- Trigger a deliberate failure (e.g., introduce a `CLAUDE.md` rule violation in the test ingest) and verify rollback fires.
-- Run `schema-experiment.yml` with a small change. Verify the fork is created, the experiment runs, the diff report makes sense, and the production bucket is untouched.
+- Trigger a deliberate failure (e.g., introduce a `CLAUDE.md` rule violation in the test ingest) and verify the run aborts cleanly (lint report logged, notification sent, no `flush()`, bucket unchanged compared to before the run).
 - Read `01-quickstart.md` from a fresh checkout perspective. If you can't tell whether step 4 happens before or after step 5, fix the doc.
 
-**Acceptance:** all four checks pass. Then update this `PLAN.md` with a "Status: complete" line at the top and commit.
+**Acceptance:** all three checks pass. Then update this `PLAN.md` with a "Status: complete" line at the top and commit.
 
 ## Boundaries — do not do these
 

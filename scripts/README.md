@@ -14,8 +14,9 @@ Per `PLAN.md`:
 | `lib/agent.ts` | Headless Claude Code invocation wrapper | Step 6 |
 | `ingest.ts` | The daily ingest entry point — run by `daily-ingest.yml` | Step 7 |
 | `digest.ts` | Weekly roll-up — run by `weekly-digest.yml` | Step 7 |
-| `experiment.ts` | Schema experiment — run by `schema-experiment.yml` | Step 7 |
-| `share.ts` | Presigning + notification dispatch | Step 7 |
+| `share.ts` | Presigning + Slack notification (v1 is Slack-only) | Step 7 |
+
+(`experiment.ts` and `schema-experiment.yml` are deferred to v2; see `AGENT_SHELL_FEATURES.md` Feature 4.)
 
 ## Conventions
 

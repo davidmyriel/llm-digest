@@ -7,7 +7,7 @@ Goal: working `llm-digest` with a daily ingest delivering a digest URL to your c
 - A GitHub account.
 - A [Tigris](https://www.tigrisdata.com) account with at least one bucket (free tier is fine for personal use).
 - An [Anthropic](https://console.anthropic.com) API key with budget for daily ingest (single-digit dollars/month at this volume).
-- A notification channel: a Slack incoming webhook, Discord webhook, or SMTP credentials. Pick one.
+- A Slack incoming webhook URL. (v1 ships Slack-only; the `notify.yml` schema is multi-channel for v2 but only the Slack path is implemented.)
 
 ## 1. Fork and clone
 
@@ -30,23 +30,20 @@ cp config/notify.example.yml config/notify.yml
 
 Edit `config/feeds.txt` to list the RSS/Atom URLs you want to follow. Start with 5–10; you can grow it later.
 
-Edit `config/notify.yml`. Enable exactly the channels you'll use. Each enabled channel needs the corresponding secret set in step 4.
+Edit `config/notify.yml`. In v1, set `channels.slack.enabled: true` and leave the others off — only the Slack path is wired up. The `SLACK_WEBHOOK_URL` secret is set in step 4.
 
 ## 4. Set GitHub secrets
 
 In your repo's Settings → Secrets and variables → Actions, add these:
 
-Required:
+Required (v1):
 - `ANTHROPIC_API_KEY`
 - `TIGRIS_STORAGE_ACCESS_KEY_ID`
 - `TIGRIS_STORAGE_SECRET_ACCESS_KEY`
 - `TIGRIS_STORAGE_BUCKET` (the bucket name from step 2)
-
-Conditional, only if you enabled the channel in `notify.yml`:
 - `SLACK_WEBHOOK_URL`
-- `DISCORD_WEBHOOK_URL`
-- `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`
-- `WEBHOOK_URL`
+
+(`DISCORD_WEBHOOK_URL`, `SMTP_*`, and `WEBHOOK_URL` are reserved for v2 multi-channel delivery; v1 doesn't read them.)
 
 ## 5. Customize the schema (optional but recommended)
 
@@ -87,7 +84,6 @@ Open Obsidian, "Open folder as vault," select `~/llm-digest`. You're set.
 - `docs/04-customizing-schema.md` — how to evolve `CLAUDE.md` over time.
 - `docs/05-adding-feeds.md` — finding RSS feeds for sites that don't advertise them.
 - `docs/06-snapshot-and-rollback.md` — what to do if a run goes wrong.
-- `docs/08-schema-experiments.md` — when (rarely) to use the experiment workflow.
 
 ## Troubleshooting
 

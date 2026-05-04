@@ -46,7 +46,9 @@ You can read this and decide for yourself whether to keep agent-shell in the sta
 
 **Without agent-shell.** Without CoW, you'd `aws s3 cp --recursive` the entire bucket — slow, costs egress, and doubles storage until you delete one side.
 
-**Verdict: depends on size.** For a personal-scale text-only wiki, copying is fast enough that you don't need CoW. For a wiki with binary sources (PDFs, audio) running into multi-GB territory, fork is the difference between "I can experiment freely" and "I can't afford to experiment." Include the workflow (`schema-experiment.yml`) but acknowledge it's only earning its place once your wiki is big enough that copying hurts. **Keep, with a note.**
+**Verdict: depends on size.** For a personal-scale text-only wiki, copying is fast enough that you don't need CoW. For a wiki with binary sources (PDFs, audio) running into multi-GB territory, fork is the difference between "I can experiment freely" and "I can't afford to experiment."
+
+**v1 does not include the `schema-experiment.yml` workflow** — defer until the wiki is large enough that copying hurts. The `fork` primitive is still in `shell.ts`'s surface because the manual recovery path (Feature 3) consumes `fork --snapshot <version>`. **Keep the primitive in v1; defer the experiment workflow to v2.**
 
 ## Feature 5 — Presign (built-in `presign` command)
 
