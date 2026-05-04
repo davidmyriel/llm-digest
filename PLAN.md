@@ -14,7 +14,7 @@ The build is done when:
 
 1. A user with a Tigris account, an Anthropic API key, and a GitHub repo can fork this repo, set five secrets, edit `config/feeds.txt`, and the daily ingest runs successfully on schedule.
 2. They receive a digest URL in their configured notification channel within 24 hours of setup.
-3. A failed ingest (introduce a deliberate schema violation) auto-rolls-back via snapshot restore, and the user is notified.
+3. A failed ingest (introduce a deliberate schema violation) aborts before `flush()` runs, leaves the Tigris bucket unchanged, and the user is notified.
 4. `docs/01-quickstart.md` reads end-to-end without gaps and produces a working system in under 30 minutes.
 
 ## Sequenced steps
@@ -49,10 +49,12 @@ Use `tsup` or plain `tsc` to build. Provide an `npm run build` and an `npm run s
 A thin wrapper around `TigrisShell` so the rest of the code doesn't reach into agent-shell directly. Provides:
 
 - `withShell(fn)` — opens a shell, runs `fn(shell)`, calls `flush()` on success, never on failure.
-- `snapshot(name)` and `restore(name)` helpers.
+- `snapshot(name)` — wraps `shell.exec("snapshot ...")` and parses the returned `snapshotVersion`.
 - `presign(path, expiresSec)`.
-- `fork(srcBucket, dstBucket)`.
+- `fork(srcBucket, dstBucket, opts?)` — `opts.snapshotVersion` supports forking from a specific snapshot for manual recovery.
 - A consistent error type so calling code can distinguish "agent failed" from "storage failed."
+
+Note: there is no `restore` helper. agent-shell v0.6.1 exposes no in-place restore primitive, and atomic flush already provides same-run rollback (skip `flush()` and the bucket is unchanged). Manual recovery from a daily snapshot uses `fork --snapshot <version>` and is documented in `docs/06-snapshot-and-rollback.md`.
 
 **Acceptance:** unit tests for each helper, mocked against a fake shell. Real integration is tested in Step 9.
 
@@ -105,10 +107,12 @@ This is the script GitHub Actions runs. End-to-end:
 7. Run `agent.runSlashCommand("ingest-batch", { urls: newUrls })`.
 8. Run `agent.runSlashCommand("lint-wiki")` → parse JSON report.
 9. If report has any `critical` issues:
-   - `restore("pre-ingest-<ts>")`.
-   - `state.lastRunStatus = "rolled_back"`. Write state.
-   - Notify user: include the lint report.
+   - **Skip `flush()`.** Every wiki/source/state write since `withShell` opened lives in agent-shell's in-memory write-back cache. Skipping flush means the Tigris bucket is unchanged — no restore primitive needed.
+   - Log the lint report to stdout (captured by GitHub Actions).
+   - Notify user: include the lint report and the run URL.
    - Exit 1.
+
+   Consequence: `state.json` is never updated for an aborted run. `state.lastRunStatus` on the bucket only ever reads "ok" — failed/aborted runs are visible in GitHub Actions logs and notifications, not in state. (Step 4's schema retains the field for future use; consider simplifying once Step 11 verification confirms this assumption holds.)
 10. Run `agent.runSlashCommand("compile-digest")` → produces `wiki/digest/YYYY-MM-DD.md`.
 11. Append `newUrls` to `state.ingestedUrls`. Truncate to last 10,000. Write state.
 12. `flush()`.
@@ -159,7 +163,7 @@ Fill in `docs/`:
 - **`03-github-secrets.md`** — the five secrets and where to put them.
 - **`04-customizing-schema.md`** — how to edit `CLAUDE.md` for your domain. Examples for "vector search news," "ML research papers," "personal reading log."
 - **`05-adding-feeds.md`** — finding RSS URLs, what to do when a site doesn't offer one (don't recommend scraping; recommend Kill the Newsletter or similar).
-- **`06-snapshot-and-rollback.md`** — how rollback works, how to manually restore a snapshot, how to prune old snapshots.
+- **`06-snapshot-and-rollback.md`** — how same-run rollback works (skip-flush, no primitive needed), manual recovery from a daily snapshot via `fork --snapshot <version>`, how to prune the snapshot history.
 - **`07-sharing-digests.md`** — how presigned URLs work, expiry behavior, security caveats (anyone with the URL can read the file until expiry).
 - **`08-schema-experiments.md`** — when to use the experiment workflow vs. just editing `CLAUDE.md` and accepting the risk. Be honest: most people never need this.
 

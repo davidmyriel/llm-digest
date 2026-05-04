@@ -23,7 +23,7 @@
 │  3. fetch new feed items, dedupe vs. state.json                     │
 │  4. headless Claude Code: /ingest-batch                             │
 │  5. /lint-wiki                                                      │
-│  6. if lint fails badly → restore snapshot, exit 1, notify          │
+│  6. if lint fails badly → skip flush, exit 1, notify                │
 │  7. /compile-digest → wiki/digest/YYYY-MM-DD.md                     │
 │  8. flush()                                                         │
 │  9. presign digest URL → POST to notify.yml destinations            │
@@ -66,7 +66,7 @@ Triggered by `daily-ingest.yml` on a cron. Every step happens inside the GitHub 
 3. **Discover URLs.** Read `state.json` and `config/feeds.txt`. For each feed, fetch the RSS, dedupe against state. Append any URLs from `queue.txt` (then truncate the queue). Result: a list of new URLs to ingest tonight.
 4. **Ingest.** Headless Claude Code runs the `/ingest-batch` slash command, passing the URL list. The agent fetches each article, drops cleaned markdown into `sources/`, and updates `wiki/` pages: creating new entity/concept pages, extending existing ones, surfacing contradictions.
 5. **Lint.** `/lint-wiki` runs as a verification step. Returns a JSON report: broken links, orphan pages, schema violations, contradictions left unresolved.
-6. **Decision.** If the lint report has any "critical" issues (defined in `CLAUDE.md`), the runner restores the snapshot and exits with an error. The user gets notified that the run was rolled back. If lint is clean or only has warnings, proceed.
+6. **Decision.** If the lint report has any "critical" issues (defined in `CLAUDE.md`), the runner **skips `flush()`** and exits with an error. Because every write since the shell opened lives in agent-shell's in-memory cache, the Tigris bucket is unchanged — no explicit rollback primitive runs. The user gets notified that the run aborted before persisting. If lint is clean or only has warnings, proceed. (The pre-ingest snapshot still exists server-side and is retained as part of the daily snapshot history; see `AGENT_SHELL_FEATURES.md` Feature 3.)
 7. **Compile digest.** `/compile-digest` produces `wiki/digest/YYYY-MM-DD.md` — a single page with: number of sources ingested, list of pages updated, contradictions surfaced, recommended reads, open questions.
 8. **Update state.** Append ingested URLs to `state.json`.
 9. **Flush.** Atomically commit all changes to the bucket.

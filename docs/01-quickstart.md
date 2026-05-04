@@ -54,7 +54,7 @@ Open `CLAUDE.md`. The v1 file is a domain-agnostic skeleton. Edit it to fit what
 
 - Replace example entity types and concept categories with the ones that fit your subject.
 - Add domain-specific page sections (e.g., for "vector search news," add `Benchmark results` to the entity-page schema).
-- Tighten or relax the lint thresholds based on how strict you want the auto-rollback to be.
+- Tighten or relax the lint thresholds based on how strict you want the run-abort behavior to be — critical lint issues cause the run to exit without writing to the bucket.
 
 The schema is the single biggest determinant of wiki quality. Spend 15–20 minutes here.
 
@@ -99,4 +99,4 @@ If the daily-ingest workflow fails on its first run, check, in order:
 4. **Feed URLs** — are the URLs in `feeds.txt` valid? Try `curl` on each.
 5. **Schema** — did you accidentally introduce an invalid section name in `CLAUDE.md`?
 
-If lint fails and the run rolls back on its first attempt, that's normal — it can happen on a near-empty wiki where the first ingest produces "orphan pages" by definition. Reduce the strictness of orphan checking in `CLAUDE.md` for the seeding period, or accept the rollback and re-run with a slightly different feed set.
+If lint fails and the run aborts on its first attempt, that's normal — it can happen on a near-empty wiki where the first ingest produces "orphan pages" by definition. The bucket is left unchanged (the run skipped `flush()`). Reduce the strictness of orphan checking in `CLAUDE.md` for the seeding period, or accept the abort and re-run with a slightly different feed set.

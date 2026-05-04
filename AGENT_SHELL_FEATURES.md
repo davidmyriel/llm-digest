@@ -8,31 +8,35 @@ You can read this and decide for yourself whether to keep agent-shell in the sta
 
 **What it is.** The agent's writes stay in memory until you call `flush()`. Either everything reaches the bucket, or nothing does.
 
-**The problem it solves.** A nightly ingest can fail halfway: API rate limit, OOM in the runner, a malformed feed entry, a network blip. Without atomic flush, a partial sync leaves the wiki in an unknown state — some pages updated, some not, cross-references stale, the next run inheriting the mess.
+**The problem it solves.** Two things, and the second is the bigger deal:
 
-**Without agent-shell.** You'd `aws s3 sync ./wiki s3://wiki` at the end of the run. If the runner crashes before that line, nothing is uploaded — fine. If the agent crashed during the run after writing some files, you'd be uploading a half-edited local copy. To get atomicity you'd write your own staging-then-promote: sync to a `staging/` prefix, do a server-side copy to `wiki/` only if the run completed cleanly. Doable, ~30 lines of script, fragile.
+1. **Crash safety.** A nightly ingest can fail halfway: API rate limit, OOM in the runner, a malformed feed entry, a network blip. Without atomic flush, a partial sync leaves the wiki in an unknown state — some pages updated, some not, cross-references stale, the next run inheriting the mess.
 
-**Verdict: load-bearing.** This is the strongest case for agent-shell in the stack. A daily unattended job with no human on call is exactly the workload where atomic semantics earn their cost. **Keep it.**
+2. **Same-run rollback without a restore primitive.** When `/lint-wiki` reports a critical failure mid-run, the script aborts without calling `flush()`. The bucket stays in its prior state because nothing was ever persisted. There is no separate restore step, no snapshot to roll back to, no race between "agent finished" and "rollback triggered" — the writes simply never landed. agent-shell v0.6.1 exposes no in-place restore primitive, and the design above means we don't need one.
+
+**Without agent-shell.** You'd `aws s3 sync ./wiki s3://wiki` at the end of the run. If the runner crashes before that line, nothing is uploaded — fine. If the agent crashed during the run after writing some files, you'd be uploading a half-edited local copy. To get atomicity you'd write your own staging-then-promote: sync to a `staging/` prefix, do a server-side copy to `wiki/` only if the run completed cleanly. Doable, ~30 lines of script, fragile. To get the rollback story you'd add another layer: track which side is "live," coordinate cutover, handle interrupted cutovers.
+
+**Verdict: load-bearing.** This is the strongest case for agent-shell in the stack. A daily unattended job with no human on call is exactly the workload where atomic semantics earn their cost — and atomic flush is doing double duty as the same-run rollback mechanism. **Keep it.**
 
 ## Feature 2 — Snapshot (built-in `snapshot` command)
 
-**What it is.** `snapshot my-bucket --name pre-ingest-2026-05-04` creates a point-in-time, instantly-restorable copy of the entire bucket.
+**What it is.** `snapshot my-bucket --name pre-ingest-2026-05-04` creates a point-in-time copy of the bucket and prints a `snapshotVersion`. `snapshot my-bucket --list` lists existing snapshots. **There is no `snapshot --restore` subcommand** — the recovery primitive is `fork --snapshot <version>` (Feature 4). The `--name` is just a label; the version is the integer ID that `fork` consumes.
 
-**The problem it solves.** Sometimes a "successful" ingest produces a wiki you don't want. The agent renamed a page it shouldn't have, hallucinated a contradiction, drifted from the schema. You want to roll back the whole bucket to before the ingest ran.
+**The problem it solves.** Mechanical capability only. The actual policy — why we take snapshots and how we use them — is in Feature 3.
 
-**Without agent-shell.** Same primitive exists in the Tigris API; you'd call it directly with a few lines of code. Or you'd version every object in the bucket and manually restore — much harder.
+**Without agent-shell.** Same primitive in the Tigris API; you'd call it directly with a few lines of code.
 
-**Verdict: convenient.** The capability is in Tigris regardless. agent-shell wraps it as a one-line command you can invoke from inside the same bash session as the rest of your work. Worth using if you're already in agent-shell, not a reason to bring agent-shell in by itself. **Keep it for the ergonomic win.**
+**Verdict: convenient.** A wrapped one-liner in the same bash session as the rest of your work. Listed separately from Feature 3 so the lifecycle is unambiguous: `create → list → fork-from`, not `create → restore`. **Keep it for the ergonomic win.**
 
-## Feature 3 — Auto-rollback on lint failure
+## Feature 3 — Snapshots as daily history
 
-**What it is.** Combination of Features 1 and 2: snapshot before ingest, lint after, restore the snapshot if lint reports critical failures.
+**What it is.** Each ingest run takes a `snapshot` of the bucket before doing anything. The snapshots accumulate as a daily history. Each snapshot has a `snapshotVersion` that `fork --snapshot <version>` consumes — that's how you walk back to a specific day.
 
-**The problem it solves.** Without this, you trust the agent to fail gracefully when its output is bad. Agents often don't. They cheerfully produce a wiki that satisfies their immediate task while breaking the larger schema (orphan pages, dangling links, contradictions left unmarked).
+**The problem it solves.** The same-run rollback for a *currently failing* run is handled by Feature 1 (skip `flush()` and the bucket is unchanged). But if a previous run *succeeded* and you only realize days later that its output was bad — the agent quietly hallucinated a contradiction, drifted from the schema, lost an entity page — you need a way back. Snapshots give you that historical record passively. They cost almost nothing to take and you only pay attention when you need them.
 
-**Without agent-shell.** You'd reimplement snapshot + restore on top of the raw Tigris API, then wire it into your script. Same logic, more glue.
+**Without agent-shell.** Same primitive in the Tigris API; you'd call it directly. Or version every object in the bucket and reconstruct manually. Or accept that rollback past today is just "restore from yesterday's git push of the wiki" — fine if the wiki is in a git repo, much harder if it lives in object storage.
 
-**Verdict: useful, only because of Feature 1.** Auto-rollback is what makes the whole "scheduled, unattended" story believable. This is the pattern in `daily-ingest.yml` that justifies running the job overnight. **Keep it.**
+**Verdict: convenient.** Snapshots are not load-bearing for the daily loop — Feature 1 already handles same-run rollback via skip-flush. Snapshots are a passive safety net for the rare case of multi-day drift, and the cost of taking one per run is negligible. Manual recovery via `fork llm-digest llm-digest-recovered --snapshot <version>` (then update `TIGRIS_STORAGE_BUCKET` to the recovered fork) is documented in `docs/06-snapshot-and-rollback.md` — be honest there about how rare this operation is. **Keep, but understand it's a convenience, not load-bearing.**
 
 ## Feature 4 — Fork (built-in `fork` command)
 
@@ -68,9 +72,8 @@ You can read this and decide for yourself whether to keep agent-shell in the sta
 
 | Feature | Verdict | Reason |
 |---|---|---|
-| Atomic flush | Load-bearing | Defines whether unattended runs are safe. |
-| Snapshot | Convenient | Real capability, ergonomic wrapper. |
-| Auto-rollback | Useful | Makes "scheduled, unattended" believable. |
+| Atomic flush | Load-bearing | Same-run rollback for unattended runs is "skip flush"; also the crash-safety story. |
+| Snapshots as daily history | Convenient | Passive safety net for multi-day drift; recovery via `fork --snapshot <version>`. |
 | Fork | Depends on size | Earns its place once copying hurts. |
 | Presign | Useful | Delivery of the digest to the user. |
 | Multi-bucket mount | Niche | Defer to multi-user v2. |

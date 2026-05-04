@@ -8,7 +8,7 @@ Per `PLAN.md`:
 
 | File | Purpose | Plan step |
 |---|---|---|
-| `lib/shell.ts` | Thin wrapper around `TigrisShell` (withShell, snapshot, restore, presign, fork) | Step 3 |
+| `lib/shell.ts` | Thin wrapper around `TigrisShell` (withShell, snapshot, presign, fork). No `restore` — atomic flush is the same-run rollback. | Step 3 |
 | `lib/state.ts` | Read/write `state.json` in the bucket | Step 4 |
 | `lib/feeds.ts` | Read `config/feeds.txt`, fetch RSS, return new items | Step 5 |
 | `lib/agent.ts` | Headless Claude Code invocation wrapper | Step 6 |
