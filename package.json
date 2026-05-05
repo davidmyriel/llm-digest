@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.1.126",
+    "@anthropic-ai/sdk": "^0.93.0",
+    "@tigrisdata/agent-shell": "^0.6.1",
     "@tigrisdata/storage": "^3.3.0",
     "rss-parser": "^3.13.0",
     "zod": "^4.4.3"
