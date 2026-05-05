@@ -1,6 +1,6 @@
-# STUB — Claude Code: fill in per PLAN.md Step 10.
-# Daily ingest cron. Runs the full pipeline: snapshot, mount agent-shell, run agent loop,
-# flush on clean return / discard on throw, then deliver the digest URL to Slack.
+# Daily ingest cron. Runs the full pipeline: snapshot, mount agent-shell, run
+# the SDK agent loop, flush on clean return / discard on throw, then deliver
+# the digest URL to Slack. See scripts/ingest.ts.
 
 name: daily-ingest
 
@@ -10,8 +10,10 @@ on:
     - cron: '0 7 * * *'
   workflow_dispatch:
 
+# Single-writer guarantee. Two concurrent ingests would race on snapshot
+# naming and on the agent-shell flush.
 concurrency:
-  group: ingest
+  group: daily-ingest
   cancel-in-progress: false
 
 jobs:
@@ -23,8 +25,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: 20
+          cache: npm
 
       - run: npm ci
 

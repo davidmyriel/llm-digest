@@ -145,7 +145,7 @@ function progress(msg: string): void {
 // Main
 // ─────────────────────────────────────────────────────────────────────
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const env = Env.parse(process.env);
   const today = isoDate();
   const runId = generateRunId();
@@ -259,22 +259,6 @@ async function main(): Promise<void> {
   });
 }
 
-// Run as a script (npm run start ingest / tsx scripts/ingest.ts), but
-// not when imported by tests.
-const isMain =
-  import.meta.url === `file://${process.argv[1]}` ||
-  import.meta.url.endsWith("/ingest.ts") &&
-    process.argv[1]?.endsWith("ingest.ts");
-
-if (isMain) {
-  main().catch((e) => {
-    emit({
-      event: "ingest.failed",
-      error: e instanceof Error ? e.message : String(e),
-    });
-    process.stderr.write(
-      `ingest failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`,
-    );
-    process.exit(1);
-  });
-}
+// Dispatched by scripts/cli.ts. main() is exported, not called here, so
+// vitest can import this file for the pure-helper tests without running
+// the main job against unset env vars.

@@ -1,5 +1,7 @@
-# STUB — Claude Code: fill in per PLAN.md Step 10.
-# Weekly roll-up. Reads the last 7 daily digests, produces a single weekly digest, posts URL.
+# Weekly roll-up. Reads the last 7 daily digests from the bucket via the
+# Tigris SDK, asks Claude to synthesize a weekly summary (one-shot, no agent
+# loop, no tools — single output, single put), presigns, posts to Slack.
+# See scripts/digest.ts.
 
 name: weekly-digest
 
@@ -9,17 +11,24 @@ on:
     - cron: '0 8 * * 1'
   workflow_dispatch:
 
+concurrency:
+  group: weekly-digest
+  cancel-in-progress: false
+
 jobs:
-  weekly-digest:
+  digest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: 20
+          cache: npm
+
       - run: npm ci
+
       - name: Compile and deliver weekly digest
         run: npm run start weekly-digest
         env:
