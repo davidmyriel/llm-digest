@@ -45,7 +45,7 @@ Every night at 07:00 UTC, GitHub Actions runs `scripts/ingest.ts`. The script:
 5. On clean return, `flush()` promotes the buffered writes to the bucket in one atomic operation. On any throw, `discard()` drops the buffer and the bucket is unchanged.
 6. After flush, updates `state.json` and posts a presigned digest URL to Slack.
 
-Total moving parts: GitHub Actions, the Anthropic SDK, `@tigrisdata/storage`, `@tigrisdata/agent-shell`, a Slack webhook, and the `CLAUDE.md` schema. Roughly 300 lines of TypeScript and 50 lines of YAML.
+Total moving parts: GitHub Actions, the Anthropic SDK, `@tigrisdata/storage`, `@tigrisdata/agent-shell`, a Slack webhook, and the `CLAUDE.md` schema. Roughly 1700 lines of TypeScript and 80 lines of YAML.
 
 ## Where to start
 

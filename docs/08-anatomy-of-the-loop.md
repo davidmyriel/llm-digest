@@ -1,6 +1,6 @@
 # Anatomy of the loop
 
-This is the document the project rule cares about most. If you're evaluating the Tigris stack, this walks you through what `@anthropic-ai/sdk`, `@tigrisdata/agent-shell`, and `@tigrisdata/storage` look like when composed cleanly. Roughly 300 lines of TypeScript, every byte of which has a job.
+This is the document the project rule cares about most. If you're evaluating the Tigris stack, this walks you through what `@anthropic-ai/sdk`, `@tigrisdata/agent-shell`, and `@tigrisdata/storage` look like when composed cleanly. The four files we'll read together total ~1100 lines of TypeScript; the supporting layer (state, storage, feeds, share, cli, digest) adds another ~600. Small enough to read in an afternoon, every byte aligned with one of three jobs.
 
 The shape, restated from [`ARCHITECTURE.md`](../ARCHITECTURE.md):
 
@@ -212,7 +212,7 @@ The textbook agent loop in `agent-loop.ts` doesn't know any of this. It calls `t
 
 You could swap any one of these layers without rewriting the others. Replace agent-shell with a different write-back-buffer library: nothing else changes. Replace Tigris with another S3-compatible store that supports CoW fork: drop in. Replace the schema in `CLAUDE.md`: tools.ts validators get updated, but agent-loop.ts and shell.ts don't.
 
-That's the demo. ~300 lines of TypeScript, every byte aligned with one of those three jobs, no piece doing work that another piece is also doing.
+That's the demo. ~1700 lines of TypeScript across the SDK code, every byte aligned with one of those three jobs, no piece doing work that another piece is also doing.
 
 ## Where to look next
 

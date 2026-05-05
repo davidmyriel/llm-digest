@@ -19,18 +19,17 @@ In the Tigris console, create a private bucket called `llm-digest` (or whatever 
 
 Generate an access key with read/write permission on this bucket. Note the access key ID and secret.
 
-## 3. Configure feeds and notifications
+## 3. Configure feeds
 
-Copy the example configs and edit them for your setup:
+Copy the example feeds file and edit it for your interests:
 
 ```bash
 cp config/feeds.example.txt config/feeds.txt
-cp config/notify.example.yml config/notify.yml
 ```
 
-Edit `config/feeds.txt` to list the RSS/Atom URLs you want to follow. Start with 5–10; you can grow it later.
+Edit `config/feeds.txt` to list the RSS/Atom URLs you want to follow. Start with 5–10; you can grow it later. See [`05-adding-feeds.md`](./05-adding-feeds.md) for tips on finding feeds.
 
-Edit `config/notify.yml`. In v1, set `channels.slack.enabled: true` and leave the others off — only the Slack path is wired up. The `SLACK_WEBHOOK_URL` secret is set in step 4.
+(`config/notify.example.yml` exists as a v2-readiness artifact for multi-channel delivery. **v1 doesn't read it** — Slack delivery is wired up via the `SLACK_WEBHOOK_URL` GitHub secret you'll set in step 4. You don't need to copy or edit `notify.yml`.)
 
 ## 4. Set GitHub secrets
 
