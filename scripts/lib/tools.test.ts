@@ -350,16 +350,65 @@ describe("list_wiki", () => {
 // ─────────────────────────────────────────────────────────────────────
 
 describe("fetch_url", () => {
-  it("returns response.text() on a 2xx", async () => {
+  it("extracts article text from HTML — drops nav, footer, scripts", async () => {
+    const html = `<!DOCTYPE html>
+<html><head><title>Real Article</title></head>
+<body>
+  <nav><a href="#">Home</a><a href="#">About</a></nav>
+  <article>
+    <h1>Real Article</h1>
+    <p>This is the article body with meaningful content about a topic that the agent would want to summarize. It needs to be long enough that Readability picks it as the main content.</p>
+    <p>A second paragraph reinforces that this is the real article and not nav text.</p>
+    <p>And a third for good measure — Readability needs a few hundred chars of body to be confident.</p>
+  </article>
+  <footer>copyright 2026</footer>
+  <script>tracking();</script>
+</body></html>`;
+    const fakeFetch = vi.fn(
+      async () =>
+        new Response(html, {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    ) as unknown as typeof fetch;
+    const tool = makeFetchUrl({ fetchImpl: fakeFetch });
+    const result = await tool.impl(
+      { url: "https://example.com/article" },
+      { shell: makeMockShell() },
+    );
+    expect(result).toContain("article body with meaningful content");
+    expect(result).not.toContain("Home");
+    expect(result).not.toContain("copyright 2026");
+    expect(result).not.toContain("tracking()");
+  });
+
+  it("returns raw body for non-HTML content-type", async () => {
+    const xml = '<?xml version="1.0"?><rss><channel><title>Feed</title></channel></rss>';
+    const fakeFetch = vi.fn(
+      async () =>
+        new Response(xml, {
+          status: 200,
+          headers: { "content-type": "application/xml" },
+        }),
+    ) as unknown as typeof fetch;
+    const tool = makeFetchUrl({ fetchImpl: fakeFetch });
+    const result = await tool.impl(
+      { url: "https://example.com/feed.xml" },
+      { shell: makeMockShell() },
+    );
+    expect(result).toBe(xml);
+  });
+
+  it("returns response.text() when no content-type header", async () => {
     const fakeFetch = vi.fn(async () =>
-      new Response("body content", { status: 200 }),
+      new Response("plain text body", { status: 200 }),
     ) as unknown as typeof fetch;
     const tool = makeFetchUrl({ fetchImpl: fakeFetch });
     const result = await tool.impl(
       { url: "https://example.com/foo" },
       { shell: makeMockShell() },
     );
-    expect(result).toBe("body content");
+    expect(result).toBe("plain text body");
   });
 
   it("throws on non-OK response", async () => {

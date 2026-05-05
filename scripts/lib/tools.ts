@@ -1,3 +1,5 @@
+import { Readability } from "@mozilla/readability";
+import { JSDOM } from "jsdom";
 import { z } from "zod";
 import type { WikiBucketHandle } from "./shell";
 
@@ -357,13 +359,42 @@ export interface FetchUrlOpts {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Extract the readable article from an HTML page using Mozilla's Readability
+ * (the same algorithm Firefox Reader View uses). Strips nav, footer, ads,
+ * comment threads, scripts, and styles. Falls back to body text if
+ * Readability can't identify a main article.
+ *
+ * Why this exists: a real-world HN or news article HTML can be 100k+ tokens
+ * (most of which is comments, nav, scripts). After extraction it's typically
+ * 2k-10k tokens of just-the-article. Without this, the agent loop's input
+ * grows fast and prompt cost balloons.
+ */
+function extractArticle(html: string, url: string): string {
+  const dom = new JSDOM(html, { url });
+  const reader = new Readability(dom.window.document);
+  const article = reader.parse();
+  if (article && article.textContent) {
+    const title = article.title ? `# ${article.title}\n\n` : "";
+    const byline = article.byline ? `_by ${article.byline}_\n\n` : "";
+    return `${title}${byline}${article.textContent.trim()}`;
+  }
+  // Fallback: body text minus the obvious bloat.
+  const body = dom.window.document.body;
+  if (!body) return "";
+  body
+    .querySelectorAll("script, style, noscript, nav, footer, aside")
+    .forEach((el) => el.remove());
+  return (body.textContent || "").trim();
+}
+
 export function makeFetchUrl(opts: FetchUrlOpts = {}): Tool {
   const fetchFn = opts.fetchImpl ?? fetch;
   return {
     spec: {
       name: "fetch_url",
       description:
-        "Fetch a URL and return the response body as text. Does NOT write anything — call `write_source` if you want to save the result. The body may be HTML; extract the article content yourself when summarizing.",
+        "Fetch a URL and return the readable content. For HTML pages, the article body is extracted via Readability — comments, nav, ads, and scripts are stripped. For non-HTML content types, returns the raw body unchanged. Does NOT write anything; call `write_source` if you want to save the result.",
       input_schema: {
         type: "object",
         properties: {
@@ -387,7 +418,12 @@ export function makeFetchUrl(opts: FetchUrlOpts = {}): Tool {
           `fetch_url: ${parsed.data.url} returned ${response.status} ${response.statusText}`,
         );
       }
-      return response.text();
+      const contentType = response.headers.get("content-type") ?? "";
+      const body = await response.text();
+      if (contentType.includes("text/html")) {
+        return extractArticle(body, parsed.data.url);
+      }
+      return body;
     },
   };
 }

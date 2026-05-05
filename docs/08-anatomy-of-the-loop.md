@@ -110,6 +110,8 @@ Two error classes, two semantics:
 
 Prompt caching is on by default — `cache_control: { type: "ephemeral" }` on the system prompt and the last tool spec. The system + tools combination is identical on every iteration of one `runAgent`, so the cache cuts prompt cost meaningfully on multi-turn ingest.
 
+`runAgent` also accepts an optional `onIteration(info)` callback that fires after each response (before tool dispatch) with the iteration number, stop_reason, tool names invoked, and per-iteration + cumulative token counts. Without it, a long agent run is silent — `ingest.ts` wires it to print a one-line progress message per turn so a stuck loop is diagnosable in real time.
+
 The model (`claude-sonnet-4-6`), temperature (`0`), max tokens (`4096`), and iteration cap (`50`) are all const defaults at the top of the file. Override by passing the option.
 
 ## 3. `tools.ts` — the surface the model sees
@@ -122,7 +124,10 @@ write_source(path, content)               → write sources/articles/<path>
 read_wiki_page(path)                      → read wiki/<path>
 write_wiki_page(path, frontmatter, body)  → validate + write wiki/<path>
 list_wiki(prefix?)                        → list wiki/<prefix>
-fetch_url(url)                            → HTTP GET, return body text
+fetch_url(url)                            → HTTP GET; HTML is run through
+                                            Mozilla Readability to drop
+                                            nav/comments/scripts (90%+
+                                            token reduction in practice)
 save_digest(date, body)                   → write wiki/digest/<date>.md
 ```
 

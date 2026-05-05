@@ -32,3 +32,7 @@ Thumbs.db
 # Test artifacts
 coverage/
 *.tsbuildinfo
+
+# One-off scratch scripts under scripts/experiments/. The prefix-dot
+# convention reserves these names for "not part of the repo's commits."
+scripts/experiments/.*

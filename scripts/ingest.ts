@@ -191,6 +191,15 @@ export async function main(): Promise<void> {
       systemPrompt: claudeMd,
       userPrompt,
       tools,
+      onIteration: (info) => {
+        const toolList =
+          info.toolCalls.length > 0
+            ? `tools=[${info.toolCalls.join(", ")}]`
+            : "tools=[]";
+        progress(
+          `iter ${info.iteration} stop=${info.stopReason} ${toolList} in=${info.cumulativeInputTokens} out=${info.cumulativeOutputTokens}`,
+        );
+      },
     });
 
     if (result.stopReason !== "end_turn") {

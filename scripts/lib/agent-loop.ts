@@ -25,6 +25,17 @@ export interface AgentClient {
   };
 }
 
+export interface IterationInfo {
+  iteration: number;
+  stopReason: string | null;
+  /** Tool names invoked in this turn's response, in order. */
+  toolCalls: string[];
+  inputTokens: number;
+  outputTokens: number;
+  cumulativeInputTokens: number;
+  cumulativeOutputTokens: number;
+}
+
 export interface RunAgentOpts {
   shell: WikiBucketHandle;
   systemPrompt: string;
@@ -38,6 +49,12 @@ export interface RunAgentOpts {
   maxIterations?: number;
   /** Max tokens per response. Default 4096. */
   maxTokens?: number;
+  /**
+   * Called after each iteration's API response is received, before tool
+   * dispatch. Use for progress logging — without it, a long agent run is
+   * silent until `end_turn`.
+   */
+  onIteration?: (info: IterationInfo) => void;
 }
 
 export interface RunAgentResult {
@@ -111,6 +128,23 @@ export async function runAgent(
 
     totalInput += response.usage.input_tokens;
     totalOutput += response.usage.output_tokens;
+
+    if (opts.onIteration) {
+      const toolCalls = response.content
+        .filter(
+          (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
+        )
+        .map((b) => b.name);
+      opts.onIteration({
+        iteration,
+        stopReason: response.stop_reason,
+        toolCalls,
+        inputTokens: response.usage.input_tokens,
+        outputTokens: response.usage.output_tokens,
+        cumulativeInputTokens: totalInput,
+        cumulativeOutputTokens: totalOutput,
+      });
+    }
 
     messages.push({ role: "assistant", content: response.content });
 

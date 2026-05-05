@@ -13,8 +13,9 @@ Console → **Buckets** → **Create bucket**.
 - **Name**: anything you want. `llm-digest` is fine; pick something descriptive if you're running multiple instances. The name is what you'll set as `TIGRIS_STORAGE_BUCKET` in step 3.
 - **Visibility**: **Private**. Digests get shared via presigned URLs; the bucket itself should never be world-readable.
 - **Region**: pick one geographically near where your GitHub Actions runners run (US East / `iad` is a good default — GitHub's default runners are US-based).
+- **Snapshots**: **enable**. The daily ingest takes a `pre-ingest-<runId>` snapshot before each run (Tigris-2 in [`../TIGRIS_FEATURES.md`](../TIGRIS_FEATURES.md)). Without snapshots enabled, the first run will fail at `createBucketSnapshot` with "Unable to create bucket snapshot". If you forget and only realize after creation, the SDK's `updateBucket` does NOT expose a snapshot toggle — you'll need to delete the bucket and recreate (note Tigris has a name-recycling delay; pick a different name on retry).
 
-You don't need to enable any of the optional features (CORS, lifecycle rules, notifications) for v1.
+You don't need to enable any of the other optional features (CORS, lifecycle rules, notifications) for v1.
 
 ## 3. Generate an access key
 
