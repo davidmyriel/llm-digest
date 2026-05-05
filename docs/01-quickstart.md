@@ -51,9 +51,9 @@ Open `CLAUDE.md`. The v1 file is a domain-agnostic skeleton. Edit it to fit what
 
 - Replace example entity types and concept categories with the ones that fit your subject.
 - Add domain-specific page sections (e.g., for "vector search news," add `Benchmark results` to the entity-page schema).
-- Tighten or relax the lint thresholds based on how strict you want the run-abort behavior to be — critical lint issues cause the run to exit without writing to the bucket.
+- Tighten or relax the per-page-type frontmatter validators in `scripts/lib/tools.ts` to match how strict you want `write_wiki_page` to be — a stricter validator throws on more inputs, which means more runs roll back cleanly instead of landing partial wikis.
 
-The schema is the single biggest determinant of wiki quality. Spend 15–20 minutes here.
+The schema is the single biggest determinant of wiki quality. Spend 15–20 minutes here. See [`docs/04-customizing-schema.md`](./04-customizing-schema.md) for worked examples.
 
 ## 6. Run it
 
@@ -81,18 +81,22 @@ Open Obsidian, "Open folder as vault," select `~/llm-digest`. You're set.
 
 ## What's next
 
-- `docs/04-customizing-schema.md` — how to evolve `CLAUDE.md` over time.
-- `docs/05-adding-feeds.md` — finding RSS feeds for sites that don't advertise them.
-- `docs/06-snapshot-and-rollback.md` — what to do if a run goes wrong.
+- [`02-tigris-setup.md`](./02-tigris-setup.md) — bucket creation details, access-key scoping.
+- [`03-github-secrets.md`](./03-github-secrets.md) — the five secrets, fully spelled out.
+- [`04-customizing-schema.md`](./04-customizing-schema.md) — editing `CLAUDE.md` for your domain, with worked examples.
+- [`05-adding-feeds.md`](./05-adding-feeds.md) — finding RSS feeds for sites that don't advertise them.
+- [`06-snapshot-and-rollback.md`](./06-snapshot-and-rollback.md) — what to do if a run goes wrong.
+- [`07-sharing-digests.md`](./07-sharing-digests.md) — presigned URL behavior, expiry, security.
+- [`08-anatomy-of-the-loop.md`](./08-anatomy-of-the-loop.md) — code walkthrough of how `@tigrisdata/storage`, `@tigrisdata/agent-shell`, and the SDK agent loop compose. The document the project rule cares about most.
 
 ## Troubleshooting
 
 If the daily-ingest workflow fails on its first run, check, in order:
 
-1. **Secrets** — are all four required secrets set, exactly named as in step 4?
+1. **Secrets** — are all five required secrets set, exactly named as in step 4?
 2. **Bucket permissions** — does the access key actually have read/write on the bucket?
 3. **API quota** — does the Anthropic API key have budget?
 4. **Feed URLs** — are the URLs in `feeds.txt` valid? Try `curl` on each.
-5. **Schema** — did you accidentally introduce an invalid section name in `CLAUDE.md`?
+5. **Schema** — does your `CLAUDE.md` match the frontmatter validators in `scripts/lib/tools.ts`? Mismatch will cause `write_wiki_page` to throw on every page.
 
-If lint fails and the run aborts on its first attempt, that's normal — it can happen on a near-empty wiki where the first ingest produces "orphan pages" by definition. The bucket is left unchanged (the run skipped `flush()`). Reduce the strictness of orphan checking in `CLAUDE.md` for the seeding period, or accept the abort and re-run with a slightly different feed set.
+If a tool throws and the run aborts on its first attempt, that's expected on a near-empty wiki where the first ingest can produce malformed-frontmatter outputs as the agent learns the schema. The bucket is left unchanged (agent-shell discards the buffer). Loosen the validators temporarily during the seeding period, or accept the abort and re-run with a smaller feed set so the agent has fewer simultaneous decisions.
