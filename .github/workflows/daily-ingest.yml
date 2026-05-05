@@ -1,5 +1,6 @@
-# STUB — Claude Code: fill in per PLAN.md Step 9.
-# Daily ingest cron. Runs the full pipeline: snapshot, ingest, lint, rollback-or-digest, deliver.
+# STUB — Claude Code: fill in per PLAN.md Step 10.
+# Daily ingest cron. Runs the full pipeline: snapshot, mount agent-shell, run agent loop,
+# flush on clean return / discard on throw, then deliver the digest URL to Slack.
 
 name: daily-ingest
 

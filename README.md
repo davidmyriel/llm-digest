@@ -1,45 +1,64 @@
 # llm-digest
 
-A variant of Karpathy's [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern, designed to run unattended.
+A reference implementation showing how `@tigrisdata/storage`, `@tigrisdata/agent-shell`, and Karpathy's [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern compose into a working overnight researcher.
 
 A scheduled GitHub Action ingests new sources every night, updates a markdown wiki stored in [Tigris](https://www.tigrisdata.com), and produces a daily **digest** — a single shareable page summarizing what changed and what to read first. The digest gets a presigned URL you can read in your browser, share with a colleague, or email yourself.
 
+## What this is, honestly
+
+This project is aimed at developers evaluating the Tigris stack. If you're reading the code to see what `@tigrisdata/storage` and `@tigrisdata/agent-shell` look like in production, that's the audience.
+
+The minimum-viable version of an overnight researcher is much simpler than this. It's a cron, an LLM call, and a Slack webhook — about thirty lines, no Tigris, no agent-shell, no wiki schema. That version is useful and you can build it in an afternoon. `llm-digest` deliberately isn't that version.
+
+What `llm-digest` does that the simple version can't:
+
+- Maintains a **denser-over-time wiki** (Karpathy's pattern) rather than a flat list of summaries. By month three the page on a topic answers "what's the current state" in three seconds, with provenance back to every source that contributed to it.
+- Runs **safely unattended** thanks to agent-shell: every overnight run either lands a complete, schema-clean batch of writes or leaves the bucket byte-for-byte unchanged. No partially-edited wiki, ever.
+- Delivers the digest as a **presigned URL** that anyone can click without authentication, valid for 30 days.
+- Supports **multi-day rollback** via Tigris snapshots if the agent quietly drifted from the schema days ago and you only just noticed.
+
+If you don't need those properties, you don't need Tigris or agent-shell, and the simple version is the right answer. If you do, this is what they look like composed.
+
 ## Project rule
 
-> Don't pitch tools — including Tigris or anything else — unless they solve a real problem the user is hitting. If a feature is just "convenient," say so. If it's load-bearing, say so. No marketing.
+> Don't pitch tools — including Tigris or anything else — unless they solve a real problem. If a feature is just convenient, document it as convenient. If it's load-bearing, document it as load-bearing.
 
-This rule is enforced everywhere in the project, especially in [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md), which lists each Tigris feature used and the actual problem it solves.
-
-## What's different from a vanilla LLM Wiki
-
-| Concern | Vanilla LLM Wiki | llm-digest |
-|---|---|---|
-| Where the wiki lives | Local folder + `git` | Tigris bucket, accessible from any agent runner |
-| When ingest happens | Manually, when you remember | Automatically, on a daily cron |
-| What you read in the morning | Whatever you skim | A purpose-built digest page with diff + recommendations |
-| Mid-run failure | Partial state on disk | No state change — staging prefix dropped, live tree untouched |
-| Risky schema changes | Edit and pray | Fork the bucket, experiment in isolation, promote when ready (v2) |
-| Sharing a page | Copy-paste markdown | One-line presigned URL with expiry |
-
-Rows 1–2 are about scheduling and durable storage. Rows 4–6 are where Tigris-specific features (snapshots, CoW fork, presigned URLs) plus our own staging-then-promote pattern earn their place — see [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md).
+[`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md) is the audit. Every primitive used — Tigris bucket, snapshots, fork, presigned URLs, agent-shell mount, the `CLAUDE.md` schema — gets a section explaining what it is, what fails without it, and a verdict.
 
 ## Stack
 
-- **Tigris** — object storage for the wiki, sources, and digests. We use Tigris's S3-compatible API for bulk operations (`put`/`get`/`list`/`updateObject` for server-side rename) plus three Tigris-specific features: snapshots, copy-on-write forks, and presigned URLs. Justification per feature is in `TIGRIS_FEATURES.md`.
-- **`@tigrisdata/storage`** — the Tigris S3 SDK. Module-level functions (`put`, `get`, `createBucketSnapshot`, `getPresignedUrl`, etc.) configured via env or per-call.
-- **Staging-then-promote** — our pattern, ~30 lines in `scripts/lib/storage.ts`, layered on the SDK. The load-bearing mechanism for unattended-run rollback.
-- **GitHub Actions** — scheduler. Free for public repos, ~$0/month for private at this volume.
-- **Claude Code (headless, `-p`)** — the agent that ingests and curates. Runs the same slash commands locally and in CI; reads/writes a local working directory because it's a child process.
-- **Obsidian** (optional, on the read side) — points at a folder synced from the bucket via `rclone` or `aws s3 sync`.
+- **Tigris** — object storage for the wiki, sources, and digests. We use Tigris's S3-compatible API for plain `put`/`get`/`list`, plus three Tigris-specific features: snapshots (daily history), copy-on-write fork (manual recovery + future schema experiments), and presigned URLs (digest delivery).
+- **`@tigrisdata/storage`** — the Tigris S3 SDK. Module-level functions configured via env or per-call.
+- **`@tigrisdata/agent-shell`** — mounts the Tigris bucket as a JS-virtual filesystem. Tool implementations write through the shell handle; `flush()` atomically promotes the buffered writes to the bucket on success; throwing skips the flush. This is the rollback mechanism, written down in one place instead of in user-code staging-and-promote logic.
+- **`@anthropic-ai/sdk`** — the agent runner. We use the SDK directly with a custom agent loop because the loop has to run in-process for tool implementations to route through agent-shell. (Headless `@anthropic-ai/claude-code` would run as a child process whose OS-filesystem writes the JS-virtual shell can't see.)
+- **GitHub Actions** — scheduler. Free for public repos, low-cost for private at this volume.
+- **Obsidian** (optional, on the read side) — points at a folder synced from the bucket via `rclone` or `aws s3 sync`. You read; the agent writes.
+
+## The shape
+
+Every night at 07:00 UTC, GitHub Actions runs `scripts/ingest.ts`. The script:
+
+1. Reads `state.json` and the RSS feeds, dedupes, builds a list of URLs new since yesterday.
+2. Takes a Tigris snapshot (`pre-ingest-<runId>`) for daily history.
+3. Mounts the Tigris bucket via agent-shell.
+4. Runs the SDK agent loop. The model calls tools (`fetch_url`, `write_source`, `write_wiki_page`, `save_digest`) whose implementations write through the mounted shell. The shell buffers everything in process memory.
+5. On clean return, `flush()` promotes the buffered writes to the bucket in one atomic operation. On any throw, `discard()` drops the buffer and the bucket is unchanged.
+6. After flush, updates `state.json` and posts a presigned digest URL to Slack.
+
+Total moving parts: GitHub Actions, the Anthropic SDK, `@tigrisdata/storage`, `@tigrisdata/agent-shell`, a Slack webhook, and the `CLAUDE.md` schema. Roughly 300 lines of TypeScript and 50 lines of YAML.
 
 ## Where to start
 
-If you're Claude Code, building this for the first time, read [`PLAN.md`](./PLAN.md) end to end. It's a sequenced implementation plan.
+If you're Claude Code, building this for the first time, read [`PLAN.md`](./PLAN.md) end to end. It's a sequenced 12-step implementation plan with acceptance criteria.
 
-If you're a human evaluating the project, read [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the conceptual picture, then [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md) for honesty about what each tool is doing.
+If you're a human evaluating the project, the reading order is:
 
-If you're a human about to deploy this, read `docs/01-quickstart.md` after Claude Code finishes building.
+1. [`ARCHITECTURE.md`](./ARCHITECTURE.md) — the picture, the runtime sandwich, the data flow.
+2. [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md) — what each piece is doing and why it earns its place.
+3. `docs/08-anatomy-of-the-loop.md` (after Claude Code finishes Step 11) — a code walkthrough of the agent loop and the shell flush.
+
+If you're a human about to deploy this, `docs/01-quickstart.md` after Claude Code finishes building.
 
 ## Status
 
-This is a planning skeleton. The implementation files (scripts, slash command bodies, workflow YAML) are stubbed and should be filled in by Claude Code following `PLAN.md`. The schema (`CLAUDE.md`) and the architectural intent (`ARCHITECTURE.md`, `TIGRIS_FEATURES.md`) are complete enough to guide the build.
+Planning skeleton. The implementation files (scripts, tool definitions, workflows) are stubbed and should be filled in by Claude Code following `PLAN.md`. The schema (`CLAUDE.md`) and the architectural intent (`ARCHITECTURE.md`, `TIGRIS_FEATURES.md`) are complete.
