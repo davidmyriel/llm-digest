@@ -1,5 +1,7 @@
 # Implementation Plan for Claude Code
 
+**Status: complete** — all 12 steps implemented and live-verified against a real Tigris bucket on 2026-05-05. See commit `b35badb` for the live-validation findings (Readability extraction in `fetch_url`, `onIteration` observability in `runAgent`, `byte-equal-after-throw.ts` verifier) and the run logs that proved each Step 12 acceptance check.
+
 This is a sequenced plan for Claude Code to follow when building `llm-digest`. Read all of it before you start. Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`TIGRIS_FEATURES.md`](./TIGRIS_FEATURES.md) first; both inform decisions you'll make below.
 
 ## What this project is
